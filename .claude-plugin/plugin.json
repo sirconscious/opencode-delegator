@@ -1,7 +1,7 @@
 {
   "name": "opencode-delegator",
   "displayName": "OpenCode Delegator",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Turn Claude Code into an orchestrator: delegate implementation tasks to OpenCode (cheaper models), get back compact reports and diffs, and cut Claude Code token usage.",
   "author": { "name": "sirconscious", "url": "https://github.com/sirconscious" },
   "repository": "https://github.com/sirconscious/opencode-delegator",
@@ -25,7 +25,7 @@
     "opencode_bin": {
       "type": "string",
       "title": "OpenCode binary",
-      "description": "Command or absolute path used to run OpenCode.",
+      "description": "Command name or full path (~ allowed) used to run OpenCode. With a bare name the plugin searches PATH, common install locations (~/.opencode/bin, ~/.local/bin, npm global bin, /usr/local/bin, /opt/homebrew/bin) and your login shell.",
       "default": "opencode"
     },
     "default_model": {

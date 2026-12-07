@@ -61,7 +61,7 @@ Claude Code asks for the plugin settings when you enable it. You can change them
 | `auto_approve` | `true` | Passes `--auto` so unattended runs can edit and run commands. Explicit denies in your `opencode.json` still apply. |
 | `timeout_sec` | `900` | Per task |
 | `attach_url` | empty | Point at a running `opencode serve` (e.g. `http://localhost:4096`) to skip cold starts |
-| `opencode_bin` | `opencode` | Path to the binary |
+| `opencode_bin` | `opencode` | Name or full path (`~` allowed). A bare name is looked up on PATH, then in `~/.opencode/bin`, `~/.local/bin`, the npm global bin, `/usr/local/bin`, `/opt/homebrew/bin` and similar, then via your login shell. So OpenCode is found even when Claude Code's PATH lacks your `.zshrc` additions. |
 
 For local development: `claude --plugin-dir /path/to/opencode-delegator`.
 
