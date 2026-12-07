@@ -1,0 +1,64 @@
+{
+  "name": "opencode-delegator",
+  "displayName": "OpenCode Delegator",
+  "version": "0.1.0",
+  "description": "Turn Claude Code into an orchestrator: delegate implementation tasks to OpenCode (cheaper models), get back compact reports and diffs, and cut Claude Code token usage.",
+  "author": { "name": "sirconscious", "url": "https://github.com/sirconscious" },
+  "repository": "https://github.com/sirconscious/opencode-delegator",
+  "license": "MIT",
+  "keywords": ["opencode", "delegation", "orchestration", "mcp", "token-savings"],
+  "mcpServers": {
+    "opencode": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/index.mjs"],
+      "env": {
+        "OPENCODE_BIN": "${user_config.opencode_bin}",
+        "OPENCODE_DEFAULT_MODEL": "${user_config.default_model}",
+        "OPENCODE_DEFAULT_AGENT": "${user_config.default_agent}",
+        "OPENCODE_AUTO_APPROVE": "${user_config.auto_approve}",
+        "OPENCODE_TIMEOUT_SEC": "${user_config.timeout_sec}",
+        "OPENCODE_ATTACH_URL": "${user_config.attach_url}"
+      }
+    }
+  },
+  "userConfig": {
+    "opencode_bin": {
+      "type": "string",
+      "title": "OpenCode binary",
+      "description": "Command or absolute path used to run OpenCode.",
+      "default": "opencode"
+    },
+    "default_model": {
+      "type": "string",
+      "title": "Default OpenCode model",
+      "description": "provider/model used for delegated tasks, e.g. opencode/big-pickle or openrouter/deepseek/deepseek-chat. Empty = OpenCode's own default.",
+      "default": ""
+    },
+    "default_agent": {
+      "type": "string",
+      "title": "Default OpenCode agent",
+      "description": "OpenCode agent for delegated tasks (e.g. build). Empty = OpenCode default.",
+      "default": ""
+    },
+    "auto_approve": {
+      "type": "boolean",
+      "title": "Auto-approve OpenCode permissions",
+      "description": "Pass --auto so OpenCode can edit files and run commands without prompting (required for unattended runs). Explicit denies in your opencode.json still apply.",
+      "default": true
+    },
+    "timeout_sec": {
+      "type": "number",
+      "title": "Task timeout (seconds)",
+      "description": "Kill a delegated run after this long.",
+      "default": 900,
+      "min": 30,
+      "max": 7200
+    },
+    "attach_url": {
+      "type": "string",
+      "title": "Attach to OpenCode server (optional)",
+      "description": "URL of a running `opencode serve` (e.g. http://localhost:4096) to avoid cold starts. Empty = spawn OpenCode per task.",
+      "default": ""
+    }
+  }
+}
