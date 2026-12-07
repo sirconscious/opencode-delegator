@@ -1,6 +1,6 @@
 // End-to-end test: drive the MCP server over stdio against the fake OpenCode CLI.
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, copyFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,5 +87,47 @@ assert.match(doc.text, /models \(1\)/);
 const bad = await call("task_status", { job_id: "../etc/passwd" });
 assert.ok(bad.isError);
 
-console.log("\nAll tests passed.");
 srv.stdin.end();
+
+// 7. binary discovery: bare "opencode" that is not on PATH but in ~/.opencode/bin (official installer location)
+async function withServer(envOverrides, fn) {
+  const s = spawn("node", [join(here, "..", "server", "index.mjs")], {
+    env: { ...process.env, CLAUDE_PROJECT_DIR: repo, OPENCODE_DELEGATOR_STATE: mkdtempSync(join(tmpdir(), "ocd-state-")), ...envOverrides },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  let b = ""; const pend = new Map(); let n = 1;
+  s.stdout.on("data", (d) => { b += d; let i; while ((i = b.indexOf("\n")) >= 0) { const m = JSON.parse(b.slice(0, i)); b = b.slice(i + 1); pend.get(m.id)?.(m); } });
+  const c = (name, args) => new Promise((r) => { const id = n++; pend.set(id, (m) => r({ text: m.result.content[0].text, isError: m.result.isError })); s.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }) + "\n"); });
+  try { await fn(c); } finally { s.stdin.end(); }
+}
+const fakeHome = mkdtempSync(join(tmpdir(), "ocd-home-"));
+mkdirSync(join(fakeHome, ".opencode", "bin"), { recursive: true });
+copyFileSync(join(here, "fake-opencode.mjs"), join(fakeHome, ".opencode", "bin", "opencode"));
+chmodSync(join(fakeHome, ".opencode", "bin", "opencode"), 0o755);
+const cleanPath = [dirname(process.execPath), "/usr/bin", "/bin"].join(":");
+await withServer({ HOME: fakeHome, PATH: cleanPath, SHELL: "/bin/sh", OPENCODE_BIN: "${user_config.opencode_bin}" }, async (c) => {
+  const doc = await c("opencode_doctor", {});
+  console.log("--- doctor (installer location) ---\n" + doc.text.split("\n")[0]);
+  assert.match(doc.text, /opencode: 0\.0\.0-fake \(.*\.opencode\/bin\/opencode, found via known install location\)/);
+  const r = await c("delegate_task", { task: "Fix add() again" });
+  assert.match(r.text, /status: completed/);
+});
+// 8. explicit path with ~ expansion
+await withServer({ HOME: fakeHome, PATH: cleanPath, OPENCODE_BIN: "~/.opencode/bin/opencode" }, async (c) => {
+  const doc = await c("opencode_doctor", {});
+  assert.match(doc.text, /found via plugin setting/);
+});
+// 9. missing binary gives an actionable error and records no job
+const emptyHome = mkdtempSync(join(tmpdir(), "ocd-home-"));
+await withServer({ HOME: emptyHome, PATH: cleanPath, SHELL: "/bin/sh", OPENCODE_BIN: "opencode-does-not-exist" }, async (c) => {
+  const r = await c("delegate_task", { task: "anything" });
+  assert.ok(r.isError);
+  assert.match(r.text, /Could not find 'opencode-does-not-exist'.*plugin setting/);
+  assert.match((await c("list_tasks", {})).text, /No delegated jobs yet/);
+});
+await withServer({ HOME: emptyHome, PATH: cleanPath, OPENCODE_BIN: "/nope/opencode" }, async (c) => {
+  const r = await c("delegate_task", { task: "anything" });
+  assert.match(r.text, /Configured OpenCode binary not found or not executable: \/nope\/opencode/);
+});
+
+console.log("\nAll tests passed.");

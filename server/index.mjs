@@ -5,12 +5,12 @@
 // (summary, changed files, token/cost stats) instead of full transcripts.
 
 import { spawn, execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, rmSync, accessSync, statSync, constants as fsc } from "node:fs";
+import { join, resolve, dirname, delimiter, isAbsolute } from "node:path";
 import { randomBytes } from "node:crypto";
-import { tmpdir } from "node:os";
+import { tmpdir, homedir } from "node:os";
 
-const SERVER_INFO = { name: "opencode-delegator", version: "0.1.0" };
+const SERVER_INFO = { name: "opencode-delegator", version: "0.1.1" };
 const PROTOCOL_VERSION = "2025-06-18";
 
 // ---------- config (from env, set via plugin userConfig) ----------
@@ -31,6 +31,69 @@ const CFG = {
   projectDir: env("CLAUDE_PROJECT_DIR", process.cwd()),
 };
 mkdirSync(CFG.stateDir, { recursive: true });
+
+// ---------- locating the opencode binary ----------
+// MCP servers inherit Claude Code's environment, which often lacks the PATH entries a
+// user's shell rc adds (e.g. ~/.opencode/bin from the official installer). So we look
+// in the usual install locations too, and finally ask the user's login shell.
+const HOME = homedir();
+const IS_WIN = process.platform === "win32";
+const expandHome = (p) => (p === "~" ? HOME : p.startsWith("~/") ? join(HOME, p.slice(2)) : p);
+function isExecutable(p) {
+  try { if (!statSync(p).isFile()) return false; accessSync(p, IS_WIN ? fsc.F_OK : fsc.X_OK); return true; } catch { return false; }
+}
+function candidateDirs() {
+  const dirs = (process.env.PATH || "").split(delimiter).filter(Boolean);
+  dirs.push(
+    join(HOME, ".opencode", "bin"), join(HOME, ".local", "bin"), join(HOME, "bin"),
+    join(HOME, ".bun", "bin"), join(HOME, ".npm-global", "bin"), join(HOME, ".volta", "bin"),
+    join(HOME, ".local", "share", "pnpm"), join(HOME, "Library", "pnpm"),
+    "/usr/local/bin", "/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin", "/usr/bin",
+  );
+  if (IS_WIN && process.env.APPDATA) dirs.push(join(process.env.APPDATA, "npm"));
+  try {
+    const prefix = execFileSync(IS_WIN ? "npm.cmd" : "npm", ["prefix", "-g"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    if (prefix) dirs.push(IS_WIN ? prefix : join(prefix, "bin"));
+  } catch {}
+  return [...new Set(dirs)];
+}
+function fromLoginShell(name) {
+  if (IS_WIN) return null;
+  const sh = process.env.SHELL || "/bin/sh";
+  // -i so zsh/bash read the rc files where installers usually add PATH entries.
+  for (const flags of [["-lc"], ["-lic"]]) {
+    try {
+      const out = execFileSync(sh, [...flags, `command -v ${name}`], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+      const p = out.trim().split("\n").pop();
+      if (p && isAbsolute(p) && isExecutable(p)) return p;
+    } catch {}
+  }
+  return null;
+}
+let resolvedBin = null;
+function resolveBin() {
+  if (resolvedBin && isExecutable(resolvedBin.path)) return resolvedBin;
+  const configured = expandHome(CFG.bin);
+  if (configured.includes("/") || configured.includes("\\")) {
+    const p = resolve(configured);
+    if (!isExecutable(p)) throw new Error(`Configured OpenCode binary not found or not executable: ${p}. Fix the "OpenCode binary" plugin setting (/config).`);
+    return (resolvedBin = { path: p, via: "plugin setting" });
+  }
+  const names = IS_WIN ? [configured + ".exe", configured + ".cmd", configured] : [configured];
+  for (const dir of candidateDirs()) for (const n of names) {
+    const p = join(dir, n);
+    if (isExecutable(p)) return (resolvedBin = { path: p, via: (process.env.PATH || "").split(delimiter).includes(dir) ? "PATH" : "known install location" });
+  }
+  const p = fromLoginShell(configured);
+  if (p) return (resolvedBin = { path: p, via: "login shell" });
+  throw new Error(
+    `Could not find '${configured}' on PATH or in common install locations (~/.opencode/bin, ~/.local/bin, npm global bin, /usr/local/bin, /opt/homebrew/bin). ` +
+    `Install it (npm i -g opencode-ai, or curl -fsSL https://opencode.ai/install | bash) or set the "OpenCode binary" plugin setting to its full path.`);
+}
+// Environment for the opencode child: make sure its own directory is on PATH.
+function childEnv(binPath) {
+  return { ...process.env, PATH: [dirname(binPath), process.env.PATH || ""].filter(Boolean).join(delimiter) };
+}
 
 // ---------- helpers ----------
 const truncate = (s, n) => (s && s.length > n ? s.slice(0, n) + `\n…[truncated ${s.length - n} chars]` : s || "");
@@ -124,6 +187,7 @@ function buildArgs(job) {
 function startJob(params) {
   const cwd = resolve(CFG.projectDir, params.cwd || ".");
   if (!existsSync(cwd)) throw new Error(`cwd does not exist: ${cwd}`);
+  const bin = resolveBin().path; // throws a helpful error before any job is recorded
   const id = newId();
   const job = {
     id, status: "running", createdAt: now(), finishedAt: null,
@@ -143,7 +207,7 @@ function startJob(params) {
   };
   saveJob(job);
 
-  const child = spawn(CFG.bin, buildArgs(job), { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(bin, buildArgs(job), { cwd, env: childEnv(bin), stdio: ["ignore", "pipe", "pipe"] });
   running.set(id, child);
   let buf = "", stderr = "";
   const done = new Promise((res) => {
@@ -160,7 +224,7 @@ function startJob(params) {
       }
     });
     child.stderr.on("data", (d) => { stderr = (stderr + d.toString()).slice(-4000); });
-    child.on("error", (err) => { job.errors.push(`Failed to start ${CFG.bin}: ${err.message}`); });
+    child.on("error", (err) => { job.errors.push(`Failed to start ${bin}: ${err.message}`); });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       if (buf.trim()) { try { applyEvent(job, JSON.parse(buf.trim())); } catch {} }
@@ -356,18 +420,22 @@ async function callTool(name, args = {}) {
     }
     case "opencode_doctor": {
       const out = [];
+      let bin = null;
       try {
-        const v = execFileSync(CFG.bin, ["--version"], { encoding: "utf8", timeout: 20000 }).trim();
-        out.push(`opencode: ${v} (${CFG.bin})`);
+        resolvedBin = null; // re-resolve so a fresh install is picked up
+        const r = resolveBin(); bin = r.path;
+        const v = execFileSync(bin, ["--version"], { encoding: "utf8", timeout: 20000, env: childEnv(bin) }).trim();
+        out.push(`opencode: ${v} (${bin}, found via ${r.via})`);
       } catch (e) {
-        out.push(`opencode NOT runnable via '${CFG.bin}': ${e.message.split("\n")[0]}. Install: npm i -g opencode-ai (or see https://opencode.ai).`);
+        out.push(`opencode NOT runnable: ${e.message.split("\n")[0]}`);
       }
       out.push(`default model: ${CFG.model || "(opencode default)"}  agent: ${CFG.agent || "(default)"}  auto-approve: ${CFG.autoApprove}`);
       out.push(`timeout: ${CFG.timeoutSec}s  attach: ${CFG.attach || "(none, spawns local)"}  state: ${CFG.stateDir}`);
       out.push(`project dir: ${CFG.projectDir}  git: ${isGitRepo(CFG.projectDir)}`);
       if (args.list_models) {
         try {
-          let ms = execFileSync(CFG.bin, ["models"], { encoding: "utf8", timeout: 60000 }).split("\n").filter(Boolean);
+          if (!bin) throw new Error("opencode not found");
+          let ms = execFileSync(bin, ["models"], { encoding: "utf8", timeout: 60000, env: childEnv(bin) }).split("\n").filter(Boolean);
           if (args.filter) ms = ms.filter((m) => m.toLowerCase().includes(String(args.filter).toLowerCase()));
           out.push(`models (${ms.length}):\n${ms.slice(0, 80).join("\n")}${ms.length > 80 ? "\n…" : ""}`);
         } catch (e) { out.push(`could not list models: ${e.message.split("\n")[0]}`); }
