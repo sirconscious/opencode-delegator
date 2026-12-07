@@ -1,0 +1,11 @@
+{
+  "name": "opencode-delegator",
+  "owner": { "name": "sirconscious" },
+  "plugins": [
+    {
+      "name": "opencode-delegator",
+      "source": "./",
+      "description": "Delegate implementation tasks from Claude Code to OpenCode and get compact results back."
+    }
+  ]
+}

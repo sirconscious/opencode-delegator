@@ -1,0 +1,10 @@
+{
+  "name": "opencode-delegator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Claude Code plugin that delegates implementation tasks to OpenCode",
+  "scripts": { "test": "node test/run-tests.mjs" },
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}
